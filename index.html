@@ -176,6 +176,12 @@
     .btn-canva { width:100%;padding:8px;font-size:.8rem;font-weight:700;background:linear-gradient(120deg,#7d2ae8,#a259ff);border:none;border-radius:6px;color:#fff;cursor:pointer;transition:all .2s;font-family:inherit;margin-top:6px; }
     .btn-canva:hover:not(:disabled) { transform:translateY(-1px);box-shadow:0 4px 14px rgba(125,42,232,.45); }
     .btn-canva:disabled { opacity:.4;cursor:not-allowed;transform:none; }
+    .btn-post { width:100%;padding:9px;font-size:.82rem;font-weight:800;background:linear-gradient(120deg,#ffd700,#50c878);border:none;border-radius:6px;color:#0f1419;cursor:pointer;transition:all .2s;font-family:inherit;margin-top:6px; }
+    .btn-post:hover:not(:disabled) { transform:translateY(-1px);box-shadow:0 4px 14px rgba(255,215,0,.35); }
+    .btn-post:disabled { opacity:.4;cursor:not-allowed;transform:none; }
+    .view-toggle { display:flex;gap:6px;margin-bottom:8px; }
+    .view-toggle button { flex:1;padding:5px;font-size:.72rem;font-weight:600;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font-family:inherit; }
+    .view-toggle button.on { border-color:var(--gold);color:var(--gold); }
 
     .empty { text-align: center; color: var(--muted); padding: 48px 0; }
     .empty span { font-size: 2.8rem; display: block; margin-bottom: 12px; opacity: .5; }
@@ -309,6 +315,11 @@
       <div class="field">
         <label>CTA Text</label>
         <input type="text" id="ctaText" value="PLAN MY ARRIVAL" />
+      </div>
+
+      <div class="field">
+        <label>Campaign Slogan</label>
+        <input type="text" id="slogan" value="Land. Tap. You're on your way." maxlength="60" />
       </div>
 
       <div class="field">
@@ -666,8 +677,13 @@ function addGalleryCard(rowId, label, aspect) {
     <div class="img-footer">
       <div class="img-title">${label}</div>
       <div class="img-spec">${aspect} · ${spec[aspect]||''}</div>
+      <div class="view-toggle" id="toggle-${rowId}" hidden>
+        <button type="button" class="on" onclick="showVersion('${rowId}','post')">With text</button>
+        <button type="button" onclick="showVersion('${rowId}','clean')">Clean</button>
+      </div>
+      <button class="btn-post" id="post-${rowId}" onclick="downloadReadyPost('${rowId}')" disabled>⭐ Download Ready-to-Post</button>
       <button class="btn-copy" id="copy-${rowId}" onclick="copyPromptFor('${rowId}')" disabled>Copy Prompt</button>
-      <button class="btn-dl" id="dl-${rowId}" onclick="downloadImage('${rowId}')" disabled>⬇ Download PNG</button>
+      <button class="btn-dl" id="dl-${rowId}" onclick="downloadImage('${rowId}')" disabled>⬇ Download Clean Image</button>
       <button class="btn-canva" id="canva-${rowId}" onclick="openInCanva('${rowId}')" disabled>✏️ Add Text in Canva</button>
     </div>`;
   document.getElementById('gallery').appendChild(card);
@@ -689,6 +705,117 @@ function revealImage(rowId, url, label, aspect, prompt) {
   const canvaBtn = document.getElementById(`canva-${rowId}`);
   if (dlBtn)    dlBtn.disabled    = false;
   if (canvaBtn) canvaBtn.disabled = false;
+  buildReadyPost(rowId, url, aspect);
+}
+
+/* ═══════════════ READY-TO-POST: brand text drawn on the image ═══════════════
+   Text is drawn by the browser (crisp, never garbled), in Kayo emerald & gold. */
+const POST_SIZE = { '3:4': [1080, 1350], '9:16': [1080, 1920] };
+const POST_GOLD = '#ffd700', POST_EMERALD = '#50c878', POST_NAVY = '#0f1419';
+const readyPosts = {};   // rowId -> { blobUrl, cleanUrl }
+
+function wrapLines(ctx, text, maxW) {
+  const words = text.split(/\s+/).filter(Boolean), lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width <= maxW || !line) line = test; else { lines.push(line); line = w; }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+async function renderReadyPost(imgUrl, aspect, brand, slogan, cta) {
+  const [W, H] = POST_SIZE[aspect] || POST_SIZE['9:16'];
+  const res = await fetch(imgUrl, { mode: 'cors' });
+  if (!res.ok) throw new Error('Image fetch failed');
+  const bmp = await createImageBitmap(await res.blob());
+  await Promise.all([
+    document.fonts.load('700 80px "Space Grotesk"'),
+    document.fonts.load('700 40px "Inter"')
+  ]).catch(() => {});
+
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  // Cover-crop the photo to the exact post size
+  const s = Math.max(W / bmp.width, H / bmp.height);
+  const dw = bmp.width * s, dh = bmp.height * s;
+  ctx.drawImage(bmp, (W - dw) / 2, (H - dh) / 2, dw, dh);
+
+  const story = H / W > 1.5;
+  const pad = 80;
+  // Top shade for the headline
+  let g = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+  g.addColorStop(0, 'rgba(15,20,25,0.88)'); g.addColorStop(0.55, 'rgba(15,20,25,0.45)'); g.addColorStop(1, 'rgba(15,20,25,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H * 0.5);
+  // Bottom shade for the CTA
+  g = ctx.createLinearGradient(0, H * 0.68, 0, H);
+  g.addColorStop(0, 'rgba(15,20,25,0)'); g.addColorStop(1, 'rgba(15,20,25,0.75)');
+  ctx.fillStyle = g; ctx.fillRect(0, H * 0.68, W, H * 0.32);
+
+  ctx.textBaseline = 'top';
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 12;
+  let y = story ? 170 : 90;
+  // Brand name — gold
+  ctx.font = `700 ${story ? 62 : 56}px "Space Grotesk", sans-serif`;
+  ctx.fillStyle = POST_GOLD; ctx.fillText(brand, pad, y);
+  y += story ? 96 : 84;
+  // Slogan — white, up to 3 lines
+  const size = story ? 96 : 82;
+  ctx.font = `700 ${size}px "Space Grotesk", sans-serif`;
+  ctx.fillStyle = '#ffffff';
+  wrapLines(ctx, slogan, W - pad * 2).slice(0, 3).forEach(l => { ctx.fillText(l, pad, y); y += size * 1.12; });
+  // Gold accent rule
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = POST_GOLD; ctx.fillRect(pad, y + 18, 120, 8);
+
+  // CTA pill — emerald with navy text (kept above Instagram's Story reply bar)
+  if (cta) {
+    ctx.font = `800 ${story ? 46 : 42}px "Inter", sans-serif`;
+    const tw = ctx.measureText(cta).width, ph = story ? 120 : 108, pw = Math.min(W - pad * 2, tw + 120);
+    const px = (W - pw) / 2, py = H - (story ? 360 : 190);
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 20;
+    ctx.fillStyle = POST_EMERALD;
+    ctx.beginPath(); ctx.roundRect(px, py, pw, ph, ph / 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = POST_NAVY; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    ctx.fillText(cta, W / 2, py + ph / 2 + 2);
+  }
+  return new Promise((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new Error('Render failed')), 'image/png'));
+}
+
+async function buildReadyPost(rowId, url, aspect) {
+  const brand  = document.getElementById('brandName')?.value.trim() || 'ArrivalOS';
+  const slogan = document.getElementById('slogan')?.value.trim() || '';
+  const cta    = document.getElementById('ctaText')?.value.trim() || '';
+  try {
+    const blob = await renderReadyPost(url, aspect, brand, slogan, cta);
+    readyPosts[rowId] = { blobUrl: URL.createObjectURL(blob), cleanUrl: url };
+    document.getElementById(`toggle-${rowId}`).hidden = false;
+    document.getElementById(`post-${rowId}`).disabled = false;
+    showVersion(rowId, 'post');
+  } catch (e) {
+    console.warn('Ready-to-post render failed', e);
+    toast('⚠️ Could not add text to one image — use Canva instead', 'error');
+  }
+}
+
+function showVersion(rowId, which) {
+  const r = readyPosts[rowId]; if (!r) return;
+  const img = document.querySelector(`#card-${rowId} .img-reveal`);
+  if (img) img.src = which === 'post' ? r.blobUrl : r.cleanUrl;
+  document.querySelectorAll(`#toggle-${rowId} button`).forEach((b, i) =>
+    b.classList.toggle('on', (i === 0) === (which === 'post')));
+}
+
+function downloadReadyPost(rowId) {
+  const r = readyPosts[rowId]; if (!r) return;
+  const label = document.getElementById(`card-${rowId}`)?.dataset?.label || 'post';
+  const a = document.createElement('a');
+  a.href = r.blobUrl;
+  a.download = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-ready-to-post.png';
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('⭐ Ready-to-post image saved', 'success');
 }
 
 function setGalleryError(rowId, msg) {
@@ -725,10 +852,10 @@ async function downloadImage(rowId) {
     setTimeout(() => URL.revokeObjectURL(obj), 1000);
     toast(`📥 Saved as ${filename}`, 'success');
     dlBtn.textContent = '✅ Saved!';
-    setTimeout(() => { dlBtn.textContent = '⬇ Download PNG'; dlBtn.disabled = false; }, 3000);
+    setTimeout(() => { dlBtn.textContent = '⬇ Download Clean Image'; dlBtn.disabled = false; }, 3000);
   } catch(e) {
     toast(`❌ Download failed: ${e.message}`, 'error');
-    dlBtn.textContent = '⬇ Download PNG'; dlBtn.disabled = false;
+    dlBtn.textContent = '⬇ Download Clean Image'; dlBtn.disabled = false;
   }
 }
 
@@ -738,6 +865,7 @@ function openInCanva(rowId) {
   const label = card?.dataset?.label || 'UGC Image';
   const brand = document.getElementById('brandName')?.value || 'ArrivalOS';
   const cta   = document.getElementById('ctaText')?.value   || 'PLAN MY ARRIVAL';
+  const slogan = document.getElementById('slogan')?.value || 'Smarter Arrivals. Seamless Journeys.';
   const feat  = document.querySelector('.chip.active')?.dataset?.val || 'Airport Transfers';
   const isFeed   = label.includes('Feed');
   const canvaUrl = isFeed
@@ -748,7 +876,7 @@ function openInCanva(rowId) {
 Brand:    ${brand}
 Feature:  ${feat}
 CTA:      ${cta}
-Tagline:  Smarter Arrivals. Seamless Journeys.
+Slogan:   ${slogan}
 Colors:   Emerald #50c878 · Gold #ffd700
 Format:   ${label}
 
@@ -853,6 +981,9 @@ function resetAll() {
   document.getElementById('brandName').value='ArrivalOS';
   document.getElementById('featureDesc').value='Trusted airport-to-city transfer solution available worldwide.';
   document.getElementById('ctaText').value='PLAN MY ARRIVAL';
+  document.getElementById('slogan').value="Land. Tap. You're on your way.";
+  Object.values(readyPosts).forEach(r => URL.revokeObjectURL(r.blobUrl));
+  for (const k in readyPosts) delete readyPosts[k];
   ['primary','secondary'].forEach((k,i)=>{
     const v=i===0?'#50c878':'#ffd700';
     document.getElementById(`${k}Color`).value=v;
