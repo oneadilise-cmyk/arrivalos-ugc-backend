@@ -3,8 +3,8 @@
 // always with an X-Access-Code header. Only invited testers (listed in ACCESS_CODES) get through.
 // Docs: https://docs.higgsfield.ai (SOUL V2 text-to-image + GET /requests/{id}/status)
 
-const HF_BASE = 'https://platform.higgsfield.ai';
-const MODEL = 'nano-banana';
+const HF_BASE = 'https://api.higgsfield.ai';
+const MODEL = 'higgsfield-ai/soul/v2/standard';
 const ALLOWED_RATIOS = ['9:16', '16:9', '4:3', '3:4', '1:1', '2:3', '3:2'];
 const RATIO_FALLBACK = { '4:5': '3:4', '5:4': '4:3' };
 const FAILED_STATES = ['failed', 'nsfw', 'canceled'];
@@ -145,7 +145,7 @@ module.exports = async function handler(req, res) {
           Accept: 'application/json',
           'Idempotency-Key': crypto.randomUUID(),
         },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, aspect_ratio: aspect, resolution: '1080p', batch_size: 1 }),
       });
       if (!data.request_id) return res.status(502).json({ error: 'Higgsfield returned no request_id' });
       // Shows up in Vercel → Logs, so you can see who is using the tool and how often.
@@ -157,9 +157,9 @@ module.exports = async function handler(req, res) {
       const id = String(body.job_id || '');
       if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: 'Invalid job_id' });
 
-      const data = await callHiggsfield(`/${MODEL}/${id}/status`, auth, { method: 'GET' });
+      const data = await callHiggsfield(`/requests/${id}/status`, auth, { method: 'GET' });
       const status = FAILED_STATES.includes(data.status) ? 'failed' : data.status;
-      const image_url = data.output?.[0] || data.images?.[0]?.url || data.url || null;
+      const image_url = data.images?.[0]?.url || data.output?.[0] || data.url || null;
       // Use `reason`, not `error`: the page treats any `error` field as a network failure and keeps retrying.
       return res.status(200).json({ status, image_url, reason: status === 'failed' ? data.error || data.status : undefined });
     }
